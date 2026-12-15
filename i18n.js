@@ -24,11 +24,37 @@ const parseInterval = require('math-interval-parser').default
 const escapeRegExp = (string) => string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') // $& means the whole matched string
 
 /**
+ * resolves the plural rule of a locale from make-plural
+ *
+ * only own, callable exports are accepted, so that codes like "constructor"
+ * or "toString" cannot resolve to inherited members of Object.prototype
+ *
+ * @param {*} locale - the locale code to resolve a rule for
+ * @returns {Function|undefined} the plural rule, or undefined when make-plural has none
+ */
+const getPluralRule = (locale) => {
+  if (typeof locale !== 'string') return undefined
+
+  // split locales with a region code
+  const lc = locale
+    .toLowerCase()
+    .split(/[_-\s]+/)
+    .filter((el) => true && el)
+  // take the first part of locale, fallback to full locale
+  const key = lc[0] || locale
+
+  return Object.prototype.hasOwnProperty.call(MakePlural, key) &&
+    typeof MakePlural[key] === 'function'
+    ? MakePlural[key]
+    : undefined
+}
+
+/**
  * create constructor function
  */
 const i18n = function I18n(_OPTS = false) {
   const MessageformatInstanceForLocale = {}
-  const PluralsForLocale = {}
+  const PluralsForLocale = new Map()
   let locales = {}
   const api = {
     __: '__',
@@ -443,21 +469,26 @@ const i18n = function I18n(_OPTS = false) {
       let p
       // create a new Plural for locale
       // and try to cache instance
-      if (PluralsForLocale[targetLocale]) {
-        p = PluralsForLocale[targetLocale]
+      if (PluralsForLocale.has(targetLocale)) {
+        p = PluralsForLocale.get(targetLocale)
       } else {
-        // split locales with a region code
-        const lc = targetLocale
-          .toLowerCase()
-          .split(/[_-\s]+/)
-          .filter((el) => true && el)
-        // take the first part of locale, fallback to full locale
-        p = MakePlural[lc[0] || targetLocale]
-        PluralsForLocale[targetLocale] = p
+        p = getPluralRule(targetLocale)
+        // only cache a rule that make-plural really provides
+        if (p) PluralsForLocale.set(targetLocale, p)
       }
 
-      // fallback to 'other' on case of missing translations
-      msg = msg[p(count)] || msg.other
+      if (p) {
+        // fallback to 'other' on case of missing translations
+        msg = msg[p(count)] || msg.other
+      } else {
+        // no rule for that locale, so 'other' is all we can safely use
+        logWarn(
+          'WARN: No plural rule found for locale ' +
+            targetLocale +
+            ' - using "other"'
+        )
+        msg = msg.other
+      }
     }
 
     // head over to postProcessing

@@ -1,6 +1,8 @@
 const i18n = require('..')
 const should = require('should')
 const fs = require('fs')
+const os = require('os')
+const path = require('path')
 
 const directory = './localesmakeplural'
 
@@ -178,6 +180,112 @@ describe('i18n supports MakePlural', () => {
       should.deepEqual(TestScope.__n('%s cat', 6), '6 Katzen')
       should.deepEqual(TestScope.__n('%s cat', 21), '21 Katzen')
     }
+    done()
+  })
+})
+
+describe('i18n handles locales without a MakePlural rule', () => {
+  let TestScope = {}
+  let directory
+  const warnings = []
+  const locales = [
+    'en',
+    'de-DE',
+    'dk',
+    'gb',
+    'xx-YY',
+    'constructor-YY',
+    'constructor',
+    'toString',
+    '__proto__'
+  ]
+  // "1" and "2" must never be picked: a rule resolved to an inherited
+  // export like Object would turn the count into a numeric catalog key
+  const fixture = {
+    '%s cat': {
+      1: 'numeric one',
+      2: 'numeric two',
+      one: '%s cat',
+      other: '%s cats'
+    }
+  }
+
+  beforeEach(() => {
+    warnings.length = 0
+    TestScope = {}
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'i18n-makeplural-'))
+    for (let i = 0; i < locales.length; i++) {
+      fs.writeFileSync(
+        path.join(directory, locales[i] + '.json'),
+        JSON.stringify(fixture)
+      )
+    }
+
+    i18n.configure({
+      locales: locales,
+      register: TestScope,
+      directory: directory,
+      updateFiles: false,
+      objectNotation: true,
+      logWarnFn: (msg) => warnings.push(msg)
+    })
+
+    TestScope.setLocale('en')
+  })
+
+  afterEach(() => {
+    for (let i = 0; i < locales.length; i++) {
+      fs.unlinkSync(path.join(directory, locales[i] + '.json'))
+    }
+    fs.rmdirSync(directory)
+  })
+
+  it('__n() should fall back to "other" for unknown locale codes', (done) => {
+    const unknown = ['dk', 'gb', 'xx-YY']
+    for (let i = 0; i < unknown.length; i++) {
+      TestScope.setLocale(unknown[i])
+      should.deepEqual(TestScope.__n('%s cat', 1), '1 cats')
+      should.deepEqual(TestScope.__n('%s cat', 3), '3 cats')
+      should.deepEqual(
+        TestScope.__n(
+          { singular: '%s cat', plural: '%s cats', locale: unknown[i] },
+          1
+        ),
+        '1 cats'
+      )
+    }
+    done()
+  })
+
+  it('__n() should not use inherited exports as plural rule', (done) => {
+    const inherited = ['constructor-YY', 'constructor', 'toString', '__proto__']
+    for (let i = 0; i < inherited.length; i++) {
+      TestScope.setLocale(inherited[i])
+      should.deepEqual(TestScope.__n('%s cat', 1), '1 cats')
+      should.deepEqual(TestScope.__n('%s cat', 2), '2 cats')
+    }
+    done()
+  })
+
+  it('__n() should warn about a missing plural rule on each call', (done) => {
+    TestScope.setLocale('dk')
+    TestScope.__n('%s cat', 1)
+    TestScope.__n('%s cat', 3)
+    should.deepEqual(warnings, [
+      'WARN: No plural rule found for locale dk - using "other"',
+      'WARN: No plural rule found for locale dk - using "other"'
+    ])
+    done()
+  })
+
+  it('__n() should still apply the rule of known locales', (done) => {
+    const known = ['en', 'de-DE']
+    for (let i = 0; i < known.length; i++) {
+      TestScope.setLocale(known[i])
+      should.deepEqual(TestScope.__n('%s cat', 1), '1 cat')
+      should.deepEqual(TestScope.__n('%s cat', 2), '2 cats')
+    }
+    should.deepEqual(warnings, [])
     done()
   })
 })
