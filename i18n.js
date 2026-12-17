@@ -1238,6 +1238,14 @@ const i18n = function I18n(_OPTS = false) {
     try {
       logDebug('read ' + file + ' for locale: ' + locale)
       localeFile = fs.readFileSync(file, 'utf-8')
+
+      // a zero-byte json file holds an empty catalog, JSON.parse() rejects it
+      if (parser === JSON && localeFile.length === 0) {
+        logDebug('empty locale file ' + file + ', using an empty catalog')
+        locales[locale] = {}
+        return
+      }
+
       try {
         // parsing filecontents to locales[locale]
         locales[locale] = parser.parse(localeFile)
