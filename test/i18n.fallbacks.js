@@ -1,4 +1,5 @@
 const { I18n } = require('..')
+require('should')
 
 describe('Fallbacks', () => {
   let i18n = new I18n()
@@ -159,6 +160,117 @@ describe('Fallbacks', () => {
       req.headers['accept-language'] = 'de-AT'
       i18n.init(req)
       i18n.getLocale(req).should.equal('de-AT')
+    })
+  })
+
+  describe('Fallback for language-script-region tags', () => {
+    const guess = (locales, fallbacks, acceptLanguage) => {
+      const staticCatalog = {}
+      locales.forEach((locale) => {
+        staticCatalog[locale] = {}
+      })
+      const i18n = new I18n({
+        staticCatalog,
+        defaultLocale: 'en',
+        fallbacks,
+        updateFiles: false
+      })
+      const request = { headers: { 'accept-language': acceptLanguage } }
+      i18n.init(request)
+      return i18n.getLocale(request)
+    }
+
+    it('should prefer the language-script parent over the base language', () => {
+      guess(['en', 'zh', 'zh-Hant'], {}, 'zh-Hant-TW').should.equal('zh-Hant')
+    })
+    it('should use the language-script parent when the base language is not configured', () => {
+      guess(['en', 'zh-Hant'], {}, 'zh-Hant-TW').should.equal('zh-Hant')
+      guess(['en', 'sr-Latn'], {}, 'sr-Latn-BA').should.equal('sr-Latn')
+    })
+    it('should fall back to the base language when no script parent is configured', () => {
+      guess(['en', 'zh'], {}, 'zh-Hant-TW').should.equal('zh')
+    })
+    it('should use the default locale when neither the tag nor a parent is configured', () => {
+      guess(['en'], {}, 'zh-Hant-TW').should.equal('en')
+    })
+    it('should prefer an exact match of the full tag', () => {
+      guess(
+        ['en', 'zh', 'zh-Hant', 'zh-Hant-TW'],
+        {},
+        'zh-Hant-TW'
+      ).should.equal('zh-Hant-TW')
+    })
+    it('should use a fallback configured for the full tag', () => {
+      guess(
+        ['en', 'zh', 'zh-Hant', 'zh-TW'],
+        { 'zh-Hant-TW': 'zh-TW' },
+        'zh-Hant-TW'
+      ).should.equal('zh-TW')
+    })
+    it('should use a fallback configured for the language-script parent', () => {
+      const locales = ['en', 'zh-TW']
+      const fallbacks = { 'zh-Hant': 'zh-TW' }
+      guess(locales, fallbacks, 'zh-Hant-HK').should.equal('zh-TW')
+      guess(locales, fallbacks, 'zh-Hant-TW').should.equal('zh-TW')
+    })
+    it('should prefer a fallback configured for a parent over the parent itself', () => {
+      guess(
+        ['en', 'zh', 'zh-Hant', 'zh-TW'],
+        { 'zh-Hant': 'zh-TW' },
+        'zh-Hant-HK'
+      ).should.equal('zh-TW')
+    })
+    it('should use the parent itself when its fallback is not configured', () => {
+      guess(
+        ['en', 'zh', 'zh-Hant'],
+        { 'zh-Hant': 'zh-TW' },
+        'zh-Hant-HK'
+      ).should.equal('zh-Hant')
+    })
+    it('should prefer the closest parent over a fallback configured for a farther parent', () => {
+      guess(
+        ['en', 'zh-Hant', 'zh-CN'],
+        { zh: 'zh-CN' },
+        'zh-Hant-TW'
+      ).should.equal('zh-Hant')
+      guess(
+        ['en', 'zh-Hant', 'zh-CN'],
+        { zh: 'zh-Hans-CN', 'zh-Hans': 'zh-CN' },
+        'zh-Hant-TW'
+      ).should.equal('zh-Hant')
+    })
+    it('should prefer an exact match of a lower ranked tag over the parent of a higher ranked one', () => {
+      guess(['en', 'zh', 'zh-Hant'], {}, 'zh-Hant-TW,zh;q=0.5').should.equal(
+        'zh'
+      )
+    })
+    it('should prefer the parent of a higher ranked tag over the closer parent of a lower ranked one', () => {
+      guess(['de', 'en', 'zh-Hant'], {}, 'en-US,zh-Hant-TW;q=0.1').should.equal(
+        'en'
+      )
+      guess(
+        ['en', 'de-AT', 'zh-Hant'],
+        { de: 'de-AT' },
+        'de-CH,zh-Hant-TW;q=0.1'
+      ).should.equal('de-AT')
+    })
+    it('should rank parents by the order of the header', () => {
+      const locales = ['en', 'de', 'zh']
+      guess(locales, {}, 'de-CH,zh-Hant-TW;q=0.1').should.equal('de')
+      guess(locales, {}, 'zh-Hant-TW,de-CH;q=0.1').should.equal('zh')
+    })
+    it('should stop on circular fallbacks', () => {
+      guess(['en'], { a: 'b', b: 'c', c: 'a' }, 'a').should.equal('en')
+    })
+    it('should set the region of a language-script-region tag', () => {
+      const i18n = new I18n({
+        staticCatalog: { en: {}, 'zh-Hant': {} },
+        defaultLocale: 'en',
+        updateFiles: false
+      })
+      const request = { headers: { 'accept-language': 'zh-Hant-TW' } }
+      i18n.init(request)
+      request.region.should.equal('tw')
     })
   })
 })
