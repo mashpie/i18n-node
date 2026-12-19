@@ -747,7 +747,6 @@ const i18n = function I18n(_OPTS = false) {
       const languageHeader = request.headers
         ? request.headers[languageHeaderName]
         : undefined
-      const languages = []
       const regions = []
 
       request.languages = [defaultLocale]
@@ -790,53 +789,58 @@ const i18n = function I18n(_OPTS = false) {
         const acceptedLanguages = getAcceptedLanguagesFromHeader(languageHeader)
         let match
         let fallbackMatch
-        let fallback
-        for (let i = 0; i < acceptedLanguages.length; i++) {
-          const lang = acceptedLanguages[i]
-          const lr = lang.split('-', 2)
-          const parentLang = lr[0]
-          const region = lr[1]
 
-          // Check if we have a configured fallback set for this language.
-          const fallbackLang = getFallback(lang, fallbacks)
-          if (fallbackLang) {
-            fallback = fallbackLang
-            // Fallbacks for languages should be inserted
-            // where the original, unsupported language existed.
-            const acceptedLanguageIndex = acceptedLanguages.indexOf(lang)
-            const fallbackIndex = acceptedLanguages.indexOf(fallback)
-            if (fallbackIndex > -1) {
-              acceptedLanguages.splice(fallbackIndex, 1)
-            }
-            acceptedLanguages.splice(acceptedLanguageIndex + 1, 0, fallback)
-          }
-
-          // Check if we have a configured fallback set for the parent language of the locale.
-          const fallbackParentLang = getFallback(parentLang, fallbacks)
-          if (fallbackParentLang) {
-            fallback = fallbackParentLang
-            // Fallbacks for a parent language should be inserted
-            // to the end of the list, so they're only picked
-            // if there is no better match.
-            if (acceptedLanguages.indexOf(fallback) < 0) {
-              acceptedLanguages.push(fallback)
-            }
-          }
-
-          if (languages.indexOf(parentLang) < 0) {
-            languages.push(parentLang.toLowerCase())
-          }
+        // keeps the region of the first language that provides one
+        const addRegion = (lang) => {
+          const region = getRegion(lang)
           if (region) {
             regions.push(region.toLowerCase())
           }
+        }
 
-          if (!match && locales[lang]) {
-            match = lang
-            break
+        // First pass: an accepted language or one of its fallbacks, in the
+        // order given by the header. Fallbacks for a language take the place
+        // of the original, unsupported language.
+        for (const lang of acceptedLanguages) {
+          addRegion(lang)
+
+          const visited = [lang]
+          let candidate = lang
+          while (!locales[candidate]) {
+            const fallbackLang = getFallback(candidate, fallbacks)
+            // stop on circular fallbacks
+            if (!fallbackLang || visited.indexOf(fallbackLang) > -1) break
+            visited.push(fallbackLang)
+            addRegion(fallbackLang)
+            candidate = fallbackLang
           }
 
-          if (!fallbackMatch && locales[parentLang]) {
-            fallbackMatch = parentLang
+          if (locales[candidate]) {
+            match = candidate
+            break
+          }
+        }
+
+        // Second pass: no accepted language is supported directly, so try the
+        // parents of each accepted language, closest parent first, ie.
+        // 'zh-Hant' before 'zh' for 'zh-Hant-TW'. A configured fallback for a
+        // parent takes precedence over the parent itself. Parents of a higher
+        // ranked language win over closer parents of a lower ranked one.
+        if (!match) {
+          for (const lang of acceptedLanguages) {
+            for (const parentLang of getParentLocales(lang)) {
+              const fallbackParentLang = getFallback(parentLang, fallbacks)
+              if (fallbackParentLang && locales[fallbackParentLang]) {
+                fallbackMatch = fallbackParentLang
+                addRegion(fallbackParentLang)
+                break
+              }
+              if (locales[parentLang]) {
+                fallbackMatch = parentLang
+                break
+              }
+            }
+            if (fallbackMatch) break
           }
         }
 
@@ -848,6 +852,33 @@ const i18n = function I18n(_OPTS = false) {
 
     // last resort: defaultLocale
     return i18n.setLocale(request, defaultLocale)
+  }
+
+  /**
+   * Get the parent locales of a locale, closest parent first,
+   * ie. 'zh-Hant-TW' -> ['zh-Hant', 'zh']
+   */
+  const getParentLocales = (lang) => {
+    const subtags = lang.split('-')
+    const parents = []
+    let parent = subtags[0]
+    for (let i = 1; i < subtags.length; i++) {
+      parents.push(parent)
+      parent += '-' + subtags[i]
+    }
+    return parents.reverse()
+  }
+
+  /**
+   * Get the region subtag of a locale, ie. 'de-AT' -> 'AT', 'zh-Hant-TW' -> 'TW'
+   */
+  const getRegion = (lang) => {
+    const subtags = lang.split('-')
+    // a script subtag (four letters) precedes the region: language-script-region
+    if (subtags.length > 2 && /^[a-z]{4}$/i.test(subtags[1])) {
+      return subtags[2]
+    }
+    return subtags[1]
   }
 
   /**
